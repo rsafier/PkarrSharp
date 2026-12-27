@@ -39,6 +39,15 @@ source-generated `LibraryImport` marshalling.
 | `PkarrSharp.Tests/` | Managed codec / relay tests (`dotnet test`) |
 | `native/` | Vendored fat static archive per RID |
 
+## NuGet
+
+`PkarrSharp` ships with the osx-arm64 static archive and a `buildTransitive`
+targets file, so an AOT consumer gets static linking for free — just
+`PackageReference` it and set `<PublishAot>true</PublishAot>` + a RID. On
+platforms without a vendored archive (linux/windows) the targets stay silent;
+build the archive yourself (`./build.sh`), drop
+`native/libpkarr_ffi.<rid>.a` in, and restore again.
+
 ## Native build
 
     ./build.sh        # cargo build --release + vendor native/libpkarr_ffi.<rid>.a

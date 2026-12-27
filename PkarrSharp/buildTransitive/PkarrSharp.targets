@@ -1,0 +1,23 @@
+<Project>
+  <!--
+    Flows into every consumer of the PkarrSharp NuGet package: statically
+    links the vendored pkarr-ffi archive for the consumer's platform, exactly
+    like the tests project does. Platforms without a vendored archive are
+    skipped silently (build the archive yourself with ./build.sh and the
+    Exists() guard picks it up on the next restore).
+  -->
+  <PropertyGroup>
+    <PkarrHostArch Condition="'$([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture)' == 'Arm64'">arm64</PkarrHostArch>
+    <PkarrHostArch Condition="'$([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture)' == 'X64'">x64</PkarrHostArch>
+    <PkarrRid Condition="'$(PkarrRid)' == '' and $([MSBuild]::IsOSPlatform('OSX'))">osx-arm64</PkarrRid>
+    <PkarrRid Condition="'$(PkarrRid)' == '' and $([MSBuild]::IsOSPlatform('Linux'))">linux-$(PkarrHostArch)</PkarrRid>
+  </PropertyGroup>
+
+  <ItemGroup Condition="'$(PkarrRid)' != '' and Exists('$(MSBuildThisFileDirectory)../native/libpkarr_ffi.$(PkarrRid).a')">
+    <DirectPInvoke Include="pkarr_ffi" />
+    <NativeLibrary Include="$(MSBuildThisFileDirectory)../native/libpkarr_ffi.$(PkarrRid).a" />
+    <LinkerArg Include="-lm" />
+    <LinkerArg Include="-lpthread" />
+    <LinkerArg Include="-ldl" />
+  </ItemGroup>
+</Project>

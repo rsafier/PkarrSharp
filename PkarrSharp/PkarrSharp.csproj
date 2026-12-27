@@ -10,7 +10,18 @@
         <IsPackable>true</IsPackable>
         <Version>0.1.0</Version>
         <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+        <Description>C# Native AOT bindings for pkarr 9 (Rust pkarr-ffi): publish/resolve public-key-addressable DNS records over Mainline DHT, plus managed DNS/z-base-32/Ed25519 codec.</Description>
+        <PackageTags>pkarr;ipns;dns;dht;ffi;native-aot;ed25519</PackageTags>
+        <RepositoryUrl>https://github.com/rsafier/PkarrSharp</RepositoryUrl>
+        <PackageLicenseExpression>MIT</PackageLicenseExpression>
     </PropertyGroup>
+
+    <ItemGroup>
+        <!-- Ship the vendored archive + the link trio so consumers get static
+             linking for free (buildTransitive flows into their builds). -->
+        <None Include="../native/libpkarr_ffi.osx-arm64.a" Pack="true" PackagePath="native/" Visible="false" />
+        <None Include="buildTransitive/PkarrSharp.targets" Pack="true" PackagePath="buildTransitive/" Visible="false" />
+    </ItemGroup>
 
 
     <ItemGroup>
