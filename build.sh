@@ -1,24 +1,18 @@
 #!/bin/bash
+# Build the Rust FFI archive and vendor it for the C# static-link trio.
+# Produces native/libpkarr_ffi.<os>-<arch>.a (e.g. libpkarr_ffi.osx-arm64.a).
 set -e
 
-# Build the Rust library
 cargo build --release
 
-# Determine the platform and set the library name accordingly
-if [[ "$OSTYPE" == "darwin"* ]]; then
-    LIB_NAME="libpkarr_ffi.dylib"
-elif [[ "$OSTYPE" == "linux-gnu"* ]]; then
-    LIB_NAME="libpkarr_ffi.so"
-elif [[ "$OSTYPE" == "msys" ]] || [[ "$OSTYPE" == "cygwin" ]] || [[ "$OSTYPE" == "win32" ]]; then
-    LIB_NAME="pkarr_ffi.dll"
-else
-    echo "Unsupported OS: $OSTYPE"
-    exit 1
-fi
+HOST=$(rustc -vV | sed -n 's/^host: //p')
+case "$HOST" in
+  aarch64-apple-darwin)     RID="osx-arm64" ;;
+  aarch64-unknown-linux-gnu) RID="linux-arm64" ;;
+  x86_64-unknown-linux-gnu)  RID="linux-x64" ;;
+  *) echo "unsupported rust host: $HOST" >&2; exit 1 ;;
+esac
 
-# Copy the library to the tests directory and the output directory
-cp "target/release/$LIB_NAME" "tests/$LIB_NAME"
-mkdir -p "tests/bin/Debug/net8.0/"
-cp "target/release/$LIB_NAME" "tests/bin/Debug/net8.0/$LIB_NAME"
-
-echo "Build and copy completed successfully."
+mkdir -p native
+cp "target/release/libpkarr_ffi.a" "native/libpkarr_ffi.$RID.a"
+echo "vendored native/libpkarr_ffi.$RID.a"

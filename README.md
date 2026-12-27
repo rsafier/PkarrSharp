@@ -1,73 +1,90 @@
-# Pkarr FFI Library - warning this is still mostly AI generated slop but works.
+# PkarrSharp
 
-[![License](https://img.shields.io/badge/license-MIT-blue.svg)](https://opensource.org/licenses/MIT)
+C# bindings over the Rust `pkarr-ffi` crate ([pkarr 9.0.0](https://crates.io/crates/pkarr)):
+publish and resolve public-key-addressable DNS records over Mainline DHT, plus
+managed codec pieces (DNS packet encoder/decoder, z-base-32, Ed25519 signed
+packets) and a relay DoH client. As of 0.1.0 the native archive is **statically
+linked into a Native AOT executable** — no dylib shipping, no `DllImport`,
+source-generated `LibraryImport` marshalling.
 
-## Overview
+## What changed in 0.1.0
 
-Pkarr is a Foreign Function Interface (FFI) library that provides a Rust-based backend for resolving and publishing DNS records using the Pkarr protocol. This library is designed to be used in conjunction with other languages (such as C#) by exposing a C-compatible interface. It supports keypair generation, DNS record resolution, and publishing signed DNS packets.
+- **pkarr 3.7.1 → 9.0.0**: `resolve`/`resolve_most_recent` collapsed into
+  `resolve(key, ResolvePolicy)` (`CacheFirst` / `NetworkOnly`), `publish`
+  takes one argument and returns the `StoredNodeCount` acknowledgements, and
+  the packet builder wants typed `Name` + `TXT` pieces instead of raw strings.
+- **Static linking**: `crate-type = ["cdylib", "staticlib", "rlib"]`; the C#
+  trio (`DirectPInvoke` + `NativeLibrary` + `LinkerArg`) links
+  `native/libpkarr_ffi.<rid>.a` at AOT publish time. `build.sh` vendors it.
+- **Ownership fixed**: the old surface leaked every `pkarr_generate_keypair` /
+  `pkarr_publish` payload (no free function existed) and could panic across
+  the FFI boundary on interior NULs. Added `pkarr_free_buffer` /
+  `pkarr_free_string`, NUL-safe `CString` creation, and capacity-exact
+  `std::alloc` layouts so `pkarr_free_*` can never mismatch a `Vec` capacity.
+- **`RData` types fixed**: HTTPS/SVCB now report 65/64 (were both 0).
+- net8.0 → net11.0, NSec.Cryptography 25.4.0 → 26.4.0.
 
-## Features
+## Layout
 
-- **Initialization and Shutdown**: Initialize the library runtime with `pkarr_init()` and clean up resources with `pkarr_shutdown()`.
-- **DNS Resolution**: Resolve DNS records for a given public key with `pkarr_resolve()`, supporting options for fetching the most recent records.
-- **Keypair Generation**: Generate a public/private keypair for use in signing DNS records with `pkarr_generate_keypair()`.
-- **Publishing DNS Records**: Publish signed DNS TXT records using `pkarr_publish()` with a provided public/private keypair.
-- **Memory Management**: Provides utility functions like `pkarr_free_result()` and `pkarr_free_signed_packet_ffi()` to manage memory allocation across FFI boundaries.
+| Path | Role |
+|---|---|
+| `src/lib.rs` | Rust FFI: 9 `#[no_mangle]` exports + `ResolveResult`/`SignedPacketFFI` ABI |
+| `PkarrSharp/Native.cs` | Source-generated `[LibraryImport]` bindings + struct layouts + free ledger |
+| `PkarrSharp/PkarrClient.cs` | Friendly facade: `Pkarr.Init/Shutdown/GenerateKeyPair/Resolve/Publish` |
+| `PkarrSharp/PkarrSignedPacket.cs` | Managed signed-packet codec (Ed25519 via NSec) |
+| `PkarrSharp/DnsDecoder.cs`, `DnsPacketEncoder.cs` | Managed DNS packet encode/decode |
+| `PkarrSharp/ZBase32EncoderDecoder.cs` | z-base-32 (RFC 4648 base32, reversed alphabet) |
+| `PkarrSharp/PkarrRelayClient.cs` | Relay DoH resolution (managed, no native) |
+| `tests/` | **Native AOT console suite** (coverage matrix + ownership ledger) |
+| `PkarrSharp.Tests/` | Managed codec / relay tests (`dotnet test`) |
+| `native/` | Vendored fat static archive per RID |
 
-## Building the Library
+## Native build
 
-This project uses Cargo, the Rust package manager, to build the library. A build script is provided to automate the process of building the Rust library and copying it to the C# test project.
+    ./build.sh        # cargo build --release + vendor native/libpkarr_ffi.<rid>.a
 
-```bash
-./build.sh
-```
+## The C# trio (tests/PkarrTests.csproj)
 
-The compiled library will be available in the `target/release/` directory as `libpkarr_ffi.dylib` (on macOS), `libpkarr_ffi.so` (on Linux), or `pkarr_ffi.dll` (on Windows), and will be copied to the `tests` directory for use in the C# project.
+    <DirectPInvoke Include="pkarr_ffi" />
+    <NativeLibrary Include="../native/libpkarr_ffi.osx-arm64.a" />
+    <LinkerArg Include="-lm" /> <LinkerArg Include="-lpthread" /> <LinkerArg Include="-ldl" />
 
 ## Usage
 
-### Prerequisites
-
-- Rust and Cargo must be installed on your system to build the library.
-- A compatible runtime environment for linking the library in your target language (e.g., C# with P/Invoke).
-
-### Integration
-
-The library exposes a C-compatible API that can be called from other languages. Below is an example of how to integrate with C# using P/Invoke:
-
 ```csharp
-[DllImport("libpkarr_ffi.dylib", EntryPoint = "pkarr_init")]
-public static extern IntPtr PkarrInit();
+using PkarrSharp;
 
-[DllImport("libpkarr_ffi.dylib", EntryPoint = "pkarr_shutdown")]
-public static extern void PkarrShutdown();
+Pkarr.Init();                                        // idempotent; global tokio runtime
+PkarrKeyPair kp = Pkarr.GenerateKeyPair();            // z32 public + hex secret
+string ack = Pkarr.Publish(kp.SecretKeyHex, "_probe", "hello", ttl: 60);
+PkarrSignedPacketInfo p = Pkarr.Resolve(kp.PublicKeyZBase32, mostRecent: true);
+foreach (var r in p.Records) Console.WriteLine($"{r.RdataType} {r.Name} = {r.Rdata}");
+Pkarr.Shutdown();
 
-[DllImport("libpkarr_ffi.dylib", EntryPoint = "pkarr_resolve")]
-public static extern ResolveResult PkarrResolve(IntPtr publicKeyStr, bool mostRecent);
-
-// Additional P/Invoke declarations as needed
+// managed codec (offline):
+byte[] signed = PkarrSignedPacket.CreateSignedTxtRecord(pubZ32, rawSeed, "_probe", "hi");
+bool ok = PkarrSignedPacket.ParseRelayResponse(signed, pubBytes).SignatureValidated;
 ```
 
-### API Documentation
+## Ownership rules
 
-- `pkarr_init()`: Initializes the library runtime. Must be called before any other functions. Returns an error message if initialization fails.
-- `pkarr_shutdown()`: Shuts down the library runtime and cleans up resources.
-- `pkarr_resolve(public_key_str, most_recent)`: Resolves DNS records for the given public key. If `most_recent` is true, it fetches the latest records.
-- `pkarr_generate_keypair()`: Generates a new public/private keypair for signing DNS records.
-- `pkarr_publish(public_key_str, private_key_str, txt_key, txt_value)`: Publishes a signed DNS TXT record for the given keypair.
-- Memory management functions to free allocated resources after use.
+- `ResolveResult.error` and `pkarr_init`'s return: malloc'd C string →
+  `pkarr_free_string` (or `pkarr_free_result` for the whole struct).
+- `pkarr_generate_keypair` / `pkarr_publish` `data`: plain byte buffer →
+  `pkarr_free_buffer`.
+- `pkarr_resolve` `data`: boxed `SignedPacketFFI` → `pkarr_free_signed_packet_ffi`
+  (frees the nested record strings and raw bytes too — copy packet-owned bytes
+  with `Marshal.Copy`, never a second free).
+- Static/const strings never cross this boundary; everything malloc'd is owned
+  by exactly one free call (ledger in `Native`).
 
-## Testing
+## Run
 
-The repository includes a test suite written in C# to validate the functionality of the library. To run the tests:
+    dotnet publish tests/PkarrTests.csproj -c Release
+    ./tests/bin/Release/net11.0/osx-arm64/publish/PkarrTests
+    dotnet test PkarrSharp.Tests/PkarrSharp.Tests.csproj   # managed suites
 
-1. Build the library and copy it to the test directory using `./build.sh`.
-2. Run the tests from the root directory with `dotnet test tests/PkarrTests.csproj`.
-
-## License
-
-This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
-
-## Contributing
-
-Contributions are welcome! Please feel free to submit a Pull Request or open an issue for any bugs or feature requests.
+The console runner prints per-check results, a worst-status coverage matrix
+over all 9 exports, and the ownership ledger. Network-dependent checks
+(DHT publish/resolve) SKIP — never FAIL — when the environment blocks them;
+everything crypto/deterministic must PASS.
